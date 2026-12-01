@@ -4,6 +4,11 @@
 > **This changelog starts at v0.2.5.** Older releases are available as git tags. The v0.2.5 section is a
 > baseline of what that release deploys; later releases list only their changes, permissions first.
 
+## v0.2.24 (2026-11-30)
+
+### Permissions
+- Step 1: Savings estimation, management account, CloudFormation only: `EnableStackSetsLambdaRole` (the role used by the stack's own setup Lambda, not assumable by Blocks) can now call `iam:CreateServiceLinkedRole` only for the StackSets service-linked role `AWSServiceRoleForCloudFormationStackSetsOrgAdmin` in that account, named by its exact role ARN. Before this change it could create a service-linked role for any service. Organizations that have not yet turned on StackSets trusted access can still deploy Step 1.
+
 ## v0.2.23 (2026-11-27)
 
 - Maintenance release, no changes to deployed resources.
