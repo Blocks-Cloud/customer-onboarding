@@ -58,6 +58,12 @@ locals {
     try(data.aws_organizations_organization.current.master_account_id, null)
   ) : null
 
+  # Parents BlocksExecutionRole may move accounts between (organizations:MoveAccount in the
+  # generated write policy). Both exist whenever Step 2 deploys (management account only);
+  # the fallbacks keep the ARNs valid during plan and match no real parent.
+  move_account_root_id = coalesce(local.organization_root_id, "r-none")
+  move_account_ou_id   = coalesce(one(aws_organizations_organizational_unit.blocks_optimization[*].id), "ou-none")
+
   ############################
   # Validation
   ############################

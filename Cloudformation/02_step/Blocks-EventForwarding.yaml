@@ -98,12 +98,14 @@ Resources:
           # task-protection heartbeats (UpdateTaskProtection) dominated forwarded
           # volume for ECS-heavy customers, billed at $1/M cross-account events.
           # Keep in sync with the ecs.amazonaws.com entries in ground-control's
-          # functions/action-matcher/matcher/handler.py.
+          # functions/action-matcher/matcher/handler.py (UpdateService: rightsize;
+          # DeleteService: idle service removal) and with the Terraform module.
           $or:
             - eventSource:
                 - anything-but: ecs.amazonaws.com
             - eventName:
                 - UpdateService
+                - DeleteService
       # Note: InputTransformer is not supported when the target is an EventBridge event bus.
       # The event pattern filter already limits forwarded events to management write calls
       # with no errors, so only matching CloudTrail metadata crosses the account boundary.

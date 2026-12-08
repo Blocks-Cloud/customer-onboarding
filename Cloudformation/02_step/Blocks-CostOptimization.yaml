@@ -13,12 +13,12 @@ Description: >
   5. Creates EventBridge rule to notify Blocks upon stack completion.
 
 Metadata:
-  TemplateVersion: "0.2.26" # x-release-please-version
+  TemplateVersion: "0.2.27" # x-release-please-version
 
 Mappings:
   TemplateConfig:
     Constants:
-      Version: "0.2.26" # x-release-please-version
+      Version: "0.2.27" # x-release-please-version
 
 Rules:
   EnforceUsEast1:
@@ -92,7 +92,6 @@ Resources:
                   - organizations:ListAccounts
                   - organizations:ListAccountsForParent
                   - organizations:ListParents
-                  - organizations:MoveAccount
                   - organizations:TagResource
                   - organizations:ListTagsForResource
                   - servicequotas:GetServiceQuota
@@ -598,7 +597,7 @@ Resources:
 
   # Service Control Policy: Blocks Governance - Complete Lockdown
   # Denies ALL resource creation and IAM management for accounts in BlocksOptimization OU
-  # BlocksExecutionRole, AWS service-linked roles, and BlocksPoolAccountTransferRole exempted
+  # BlocksExecutionRole and AWS service-linked roles exempted
   # Creates frozen sandbox environment for Blocks-only operations
   BlocksGovernanceDenyPolicy:
     Type: AWS::Organizations::Policy
@@ -626,7 +625,6 @@ Resources:
                 aws:PrincipalArn:
                   - !Sub "arn:${AWS::Partition}:iam::*:role/BlocksExecutionRole-{{BLOCKS_CUSTOMER_RESOURCE_ID}}"
                   - !Sub "arn:${AWS::Partition}:iam::*:role/aws-service-role/*"
-                  - !Sub "arn:${AWS::Partition}:iam::*:role/BlocksPoolAccountTransferRole"
 
           - Sid: DenyResourceCreation
             Effect: Deny
@@ -924,6 +922,26 @@ Resources:
               data["AccountIds"] = ",".join(ids)
               cfnresponse.send(event, context, cfnresponse.SUCCESS, data, physicalResourceId=physical_id)
 
+  # MoveAccount for CreateBlocksAccountsLambda, limited to the organization root and the BlocksOptimization OU:
+  # the Lambda moves each new account from the root into the OU, and back to the root on stack delete.
+  # A separate policy, not inline on BlocksOnboardingLambdaRole: the OU and the root ID come from resources that
+  # already depend on that role (EnableOrgServices runs with it), so an inline reference would be a cycle.
+  BlocksOnboardingMoveAccountPolicy:
+    Type: AWS::IAM::RolePolicy
+    Properties:
+      RoleName: !Ref BlocksOnboardingLambdaRole
+      PolicyName: BlocksOnboardingMoveAccountPolicy
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: MoveAccountWithinBlocksOU
+            Effect: Allow
+            Action: organizations:MoveAccount
+            Resource:
+              - !Sub "arn:${AWS::Partition}:organizations::${AWS::AccountId}:account/o-*/*"
+              - !Sub "arn:${AWS::Partition}:organizations::${AWS::AccountId}:root/o-*/${EnableOrgServices.OrganizationRootId}"
+              - !Sub "arn:${AWS::Partition}:organizations::${AWS::AccountId}:ou/o-*/${BlocksOptimizationOU}"
+
   # Custom Resource: Create Blocks-managed accounts
   # Runs after the OU and its governance SCP exist. CreateAccount lands at the org root; the Lambda moves each
   # account into the OU right after, so the ungoverned window is one MoveAccount call. No DependsOn towards
@@ -933,6 +951,7 @@ Resources:
     DependsOn:
       - AccountCheck
       - BlocksGovernanceDenyPolicy
+      - BlocksOnboardingMoveAccountPolicy
     Properties:
       ServiceToken: !GetAtt CreateBlocksAccountsLambda.Arn
       OrganizationalUnitId: !Ref BlocksOptimizationOU
@@ -1030,27 +1049,23 @@ Resources:
           - Sid: OrgManagementWrite
             Effect: Allow
             Action:
-              - organizations:MoveAccount
               - organizations:TagResource
               - organizations:UntagResource
-              - organizations:AcceptHandshake
               - organizations:EnableAWSServiceAccess
-              - organizations:CreateOrganizationalUnit
               - organizations:ListRoots
               - organizations:ListOrganizationalUnitsForParent
               - organizations:ListParents
             Resource: "*"
-          # Account Transfer - Required for commitment service to move accounts between organizations
+          # Move accounts between the organization root and the BlocksOptimization OU only (puts a Blocks-managed account back into the OU). MoveAccount authorizes the account, its source parent and its destination parent, so no other OU can be a source or destination. IAM cannot tell source from destination, so a move from the OU to the root is also allowed
           # Services: Organizations
-          - Sid: AccountTransferOperations
+          - Sid: MoveAccountWithinBlocksOU
             Effect: Allow
             Action:
-              - organizations:InviteAccountToOrganization
-              - organizations:DescribeHandshake
-              - organizations:ListHandshakesForOrganization
-              - organizations:CancelHandshake
-              - organizations:DescribeOrganization
-            Resource: "*"
+              - organizations:MoveAccount
+            Resource:
+              - !Sub "arn:${AWS::Partition}:organizations::${AWS::AccountId}:account/o-*/*"
+              - !Sub "arn:${AWS::Partition}:organizations::${AWS::AccountId}:root/o-*/${EnableOrgServices.OrganizationRootId}"
+              - !Sub "arn:${AWS::Partition}:organizations::${AWS::AccountId}:ou/o-*/${BlocksOptimizationOU}"
           # Governance & Monitoring - Budgets, anomaly detection, and service quotas. ViewBudget and ModifyBudget authorize the full budget CRUD surface; the Budget Action APIs are intentionally not granted, since they can attach IAM policies or stop EC2/RDS instances when a threshold trips.
           # Services: Budgets, Cost Explorer, Billing, Account, Service Quotas, IAM
           - Sid: GovernanceWrite
@@ -1083,14 +1098,12 @@ Resources:
             Condition:
               StringEquals:
                 "iam:AWSServiceName": "servicequotas.amazonaws.com"
-          # Support - Open and follow up on a support case to request an Organizations account-quota increase when the org has no headroom for a Blocks-managed account (requires Business/Enterprise support plan; the permission is inert on Basic/Developer plans)
+          # Support - Open a support case to request an Organizations account-quota increase when the org has no headroom for a Blocks-managed account (requires Business/Enterprise support plan; the permission is inert on Basic/Developer plans). Reading cases back is denied by the data-protection policy
           # Services: Support
           - Sid: SupportCaseWrite
             Effect: Allow
             Action:
               - support:CreateCase
-              - support:DescribeCases
-              - support:AddCommunicationToCase
             Resource: "*"
           # Cost Allocation Tags - Activate tags and trigger backfill (management account only)
           # Services: Cost Explorer
@@ -1110,13 +1123,6 @@ Resources:
               - bcm-data-exports:*
               - cur:*
             Resource: "*"
-          # SNS - Write access for Blocks-prefixed topics (anomaly detection subscriptions)
-          # Services: SNS
-          - Sid: SNSAnomalyDetectionSubscriptionsWrite
-            Effect: Allow
-            Action:
-              - sns:*
-            Resource: !Sub "arn:${AWS::Partition}:sns:*:${AWS::AccountId}:Blocks*"
           # CloudWatch Alarms - Create and manage Blocks-prefixed alarms only
           # Services: CloudWatch
           - Sid: CloudWatchWrite
@@ -1127,21 +1133,6 @@ Resources:
               - cloudwatch:EnableAlarmActions
               - cloudwatch:DisableAlarmActions
             Resource: !Sub "arn:${AWS::Partition}:cloudwatch:*:${AWS::AccountId}:alarm:Blocks-*"
-          # EventBridge - Write access for Blocks-prefixed rules and event buses
-          # Services: EventBridge
-          - Sid: EventBridgeWrite
-            Effect: Allow
-            Action:
-              - events:PutRule
-              - events:PutTargets
-              - events:DeleteRule
-              - events:RemoveTargets
-              - events:CreateEventBus
-              - events:DeleteEventBus
-              - events:PutEvents
-            Resource:
-              - !Sub "arn:${AWS::Partition}:events:*:*:rule/Blocks*"
-              - !Sub "arn:${AWS::Partition}:events:*:*:event-bus/Blocks*"
           # Compute Optimizer - Full write access for optimization recommendations
           # Services: Compute Optimizer
           - Sid: ComputeOptimizerWrite
@@ -1451,15 +1442,7 @@ Resources:
               - glue:GetPartition
               - glue:GetPartitions
             Resource: "*"
-          # TIER 7: Logs (with Container Insights exception)
-          - Sid: DenyLogsQueryExceptContainerInsights
-            Effect: Deny
-            Action:
-              - logs:StartQuery
-            NotResource:
-              - !Sub "arn:${AWS::Partition}:logs:*:*:log-group:/aws/containerinsights/*/performance"
-              - !Sub "arn:${AWS::Partition}:logs:*:*:log-group:/aws/containerinsights/*/performance:*"
-          # Deny direct log access, and listing query IDs (whose results GetQueryResults would return)
+          # TIER 7: Logs - deny direct log reads and all Logs Insights queries. StartQuery and GetQueryResults are denied on every log group: GetQueryResults takes only a query ID and cannot be scoped to a log group, so it would return the results of any query, including ones the customer's own staff run. Nothing Blocks runs uses Logs Insights in a customer account (the Container Insights exception from BLO-1021 is gone).
           - Sid: DenyLogEventsAccess
             Effect: Deny
             Action:
@@ -1467,9 +1450,11 @@ Resources:
               - logs:FilterLogEvents
               - logs:GetLogRecord
               - logs:StartLiveTail
+              - logs:StartQuery
+              - logs:GetQueryResults
               - logs:DescribeQueries
             Resource: "*"
-          # TIER 8: User Directories & Identity
+          # TIER 8: User Directories & Identity - user pools, directories, IAM Identity Center users and groups, and the ListUsers calls of QuickSight, Connect, Chime, Amazon MQ and Transfer Family, which return staff names, emails and group membership
           - Sid: DenyUserDirectoryAccess
             Effect: Deny
             Action:
@@ -1480,8 +1465,16 @@ Resources:
               - iam:GetSSHPublicKey
               - iam:GetServiceSpecificCredential
               - iam:GetLoginProfile
+              - identitystore:*
+              - identitystore-auth:*
+              - sso-directory:*
+              - quicksight:ListUsers
+              - connect:ListUsers
+              - chime:ListUsers
+              - mq:ListUsers
+              - transfer:ListUsers
             Resource: "*"
-          # TIER 9: Code & Artifacts - blocks retrieval of source code, container image layers, package assets, and Lambda function definitions. cloudformation:GetTemplate returns the full template body, infrastructure code that can carry hardcoded secrets; stack metadata (DescribeStacks/ListStackResources) stays readable. The Lambda actions cover both direct reads and listing, since ListFunctions and ListVersionsByFunction also return FunctionConfiguration with Environment.Variables. ecs:DescribeTaskDefinition is not denied by this policy: the ECS Fargate rightsizing detector reads the task-level cpu/memory from it. The Step 1 CloudFormation templates deny it, together with ecs:DescribeTasks, in the read role's inline BlocksStep1Guardrails policy, and skip ECS Fargate rightsizing until Step 2.
+          # TIER 9: Code & Artifacts - blocks retrieval of source code, container image layers, package assets, Lambda function definitions and Lambda layers (GetLayerVersion* covers GetLayerVersion, GetLayerVersionByArn and GetLayerVersionPolicy; the first two return a download link for the layer code). cloudformation:GetTemplate returns the full template body, infrastructure code that can carry hardcoded secrets; stack metadata (DescribeStacks/ListStackResources) stays readable. The Lambda actions cover both direct reads and listing, since ListFunctions and ListVersionsByFunction also return FunctionConfiguration with Environment.Variables. ecs:DescribeTaskDefinition is not denied by this policy: the ECS Fargate rightsizing detector reads the task-level cpu/memory from it. The Step 1 CloudFormation templates deny it, together with ecs:DescribeTasks, in the read role's inline BlocksStep1Guardrails policy, and skip ECS Fargate rightsizing until Step 2.
           - Sid: DenyCodeAccess
             Effect: Deny
             Action:
@@ -1497,6 +1490,8 @@ Resources:
               - lambda:GetFunctionConfiguration
               - lambda:ListFunctions
               - lambda:ListVersionsByFunction
+              - lambda:GetLayerVersion*
+              - lambda:ListLayerVersions
               - cloudformation:GetTemplate
             Resource: "*"
           # TIER 10: Machine Learning Data
@@ -1532,7 +1527,7 @@ Resources:
               - lex:ListAggregatedUtterances
               - lex:List*AnalyticsData
             Resource: "*"
-          # TIER 11: Instance Access. DescribeInstanceAttribute (Attribute=userData), GetLaunchTemplateData, DescribeLaunchTemplateVersions (LaunchTemplateData.UserData) and autoscaling DescribeLaunchConfigurations (UserData) all return user-data, a common location for bootstrap secrets/credentials; cost/rightsizing reads instance configuration via DescribeInstances instead. Console output, console screenshots and password data expose live instance state and Windows administrator credentials, none of which cost analysis needs.
+          # TIER 11: Instance Access. DescribeInstanceAttribute (Attribute=userData), GetLaunchTemplateData, DescribeLaunchTemplateVersions (LaunchTemplateData.UserData) and autoscaling DescribeLaunchConfigurations (UserData) all return user-data, a common location for bootstrap secrets/credentials; cost/rightsizing reads instance configuration via DescribeInstances instead. Console output, console screenshots and password data expose live instance state and Windows administrator credentials, none of which cost analysis needs. SSM Run Command invocations (GetCommandInvocation; ListCommand* covers ListCommands and ListCommandInvocations) return command text and output from instances.
           - Sid: DenyInstanceAccess
             Effect: Deny
             Action:
@@ -1543,6 +1538,8 @@ Resources:
               - ec2:GetLaunchTemplateData
               - ec2:DescribeLaunchTemplateVersions
               - autoscaling:DescribeLaunchConfigurations
+              - ssm:GetCommandInvocation
+              - ssm:ListCommand*
             Resource: "*"
           - Sid: DenyLightsailContentAccess
             Effect: Deny
@@ -1552,7 +1549,7 @@ Resources:
               - lightsail:GetRelationalDatabaseLogEvents
               - lightsail:GetRelationalDatabaseLogStreams
             Resource: "*"
-          # Additional sensitive operations
+          # Additional sensitive operations: message and execution payloads, support case text and attachments, and request-level telemetry (X-Ray traces and trace summaries, WAF sampled requests, Performance Insights full SQL text). pi:DescribeDimensionKeys stays allowed: Blocks groups database load by wait event and application with it and never keeps SQL text, user or host.
           - Sid: DenyOtherSensitiveOperations
             Effect: Deny
             Action:
@@ -1561,6 +1558,15 @@ Resources:
               - apigateway:GET
               - states:GetExecutionHistory
               - states:DescribeExecution
+              - support:DescribeCases
+              - support:DescribeCommunications
+              - support:DescribeAttachment
+              - xray:BatchGetTraces
+              - xray:GetTrace*
+              - wafv2:GetSampledRequests
+              - waf-regional:GetSampledRequests
+              - waf:GetSampledRequests
+              - pi:GetDimensionKeyDetails
             Resource: "*"
 
   # ==== END GENERATED IAM POLICIES ====
@@ -1949,6 +1955,11 @@ Resources:
                   - events:ListTargetsByRule
                   - events:EnableRule
                   - events:DisableRule
+                  # The StackSet's TemplateVersion tag propagates to the rules, so CloudFormation
+                  # tags them on every update (one call per rule per region without these)
+                  - events:TagResource
+                  - events:UntagResource
+                  - events:ListTagsForResource
                 Resource:
                   - !Sub "arn:${AWS::Partition}:events:*:${AWS::AccountId}:rule/Blocks*"
               # CloudFormation stack management for StackSet operations

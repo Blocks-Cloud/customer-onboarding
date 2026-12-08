@@ -213,7 +213,7 @@ resource "aws_cloudwatch_event_rule" "blocks_cloudtrail_forwarding" {
       # sync with Cloudformation/02_step/Blocks-EventForwarding.yaml.
       "$or" = [
         { eventSource = [{ "anything-but" = "ecs.amazonaws.com" }] },
-        { eventName = ["UpdateService"] },
+        { eventName = ["UpdateService", "DeleteService"] },
       ]
     }
   })

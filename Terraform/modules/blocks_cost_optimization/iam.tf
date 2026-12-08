@@ -88,12 +88,9 @@ data "aws_iam_policy_document" "blocks_cost_optimization_write" {
     sid    = "OrgManagementWrite"
     effect = "Allow"
     actions = [
-      "organizations:MoveAccount",
       "organizations:TagResource",
       "organizations:UntagResource",
-      "organizations:AcceptHandshake",
       "organizations:EnableAWSServiceAccess",
-      "organizations:CreateOrganizationalUnit",
       "organizations:ListRoots",
       "organizations:ListOrganizationalUnitsForParent",
       "organizations:ListParents",
@@ -103,20 +100,18 @@ data "aws_iam_policy_document" "blocks_cost_optimization_write" {
     ]
   }
 
-  # Account Transfer - Required for commitment service to move accounts between organizations
+  # Move accounts between the organization root and the BlocksOptimization OU only (puts a Blocks-managed account back into the OU). MoveAccount authorizes the account, its source parent and its destination parent, so no other OU can be a source or destination. IAM cannot tell source from destination, so a move from the OU to the root is also allowed
   # Services: Organizations
   statement {
-    sid    = "AccountTransferOperations"
+    sid    = "MoveAccountWithinBlocksOU"
     effect = "Allow"
     actions = [
-      "organizations:InviteAccountToOrganization",
-      "organizations:DescribeHandshake",
-      "organizations:ListHandshakesForOrganization",
-      "organizations:CancelHandshake",
-      "organizations:DescribeOrganization",
+      "organizations:MoveAccount",
     ]
     resources = [
-      "*",
+      "arn:${local.partition}:organizations::${local.account_id}:account/o-*/*",
+      "arn:${local.partition}:organizations::${local.account_id}:root/o-*/${local.move_account_root_id}",
+      "arn:${local.partition}:organizations::${local.account_id}:ou/o-*/${local.move_account_ou_id}",
     ]
   }
 
@@ -166,15 +161,13 @@ data "aws_iam_policy_document" "blocks_cost_optimization_write" {
     }
   }
 
-  # Support - Open and follow up on a support case to request an Organizations account-quota increase when the org has no headroom for a Blocks-managed account (requires Business/Enterprise support plan; the permission is inert on Basic/Developer plans)
+  # Support - Open a support case to request an Organizations account-quota increase when the org has no headroom for a Blocks-managed account (requires Business/Enterprise support plan; the permission is inert on Basic/Developer plans). Reading cases back is denied by the data-protection policy
   # Services: Support
   statement {
     sid    = "SupportCaseWrite"
     effect = "Allow"
     actions = [
       "support:CreateCase",
-      "support:DescribeCases",
-      "support:AddCommunicationToCase",
     ]
     resources = [
       "*",
@@ -211,19 +204,6 @@ data "aws_iam_policy_document" "blocks_cost_optimization_write" {
     ]
   }
 
-  # SNS - Write access for Blocks-prefixed topics (anomaly detection subscriptions)
-  # Services: SNS
-  statement {
-    sid    = "SNSAnomalyDetectionSubscriptionsWrite"
-    effect = "Allow"
-    actions = [
-      "sns:*",
-    ]
-    resources = [
-      "arn:${local.partition}:sns:*:${local.account_id}:Blocks*",
-    ]
-  }
-
   # CloudWatch Alarms - Create and manage Blocks-prefixed alarms only
   # Services: CloudWatch
   statement {
@@ -237,26 +217,6 @@ data "aws_iam_policy_document" "blocks_cost_optimization_write" {
     ]
     resources = [
       "arn:${local.partition}:cloudwatch:*:${local.account_id}:alarm:Blocks-*",
-    ]
-  }
-
-  # EventBridge - Write access for Blocks-prefixed rules and event buses
-  # Services: EventBridge
-  statement {
-    sid    = "EventBridgeWrite"
-    effect = "Allow"
-    actions = [
-      "events:PutRule",
-      "events:PutTargets",
-      "events:DeleteRule",
-      "events:RemoveTargets",
-      "events:CreateEventBus",
-      "events:DeleteEventBus",
-      "events:PutEvents",
-    ]
-    resources = [
-      "arn:${local.partition}:events:*:*:rule/Blocks*",
-      "arn:${local.partition}:events:*:*:event-bus/Blocks*",
     ]
   }
 
@@ -743,20 +703,7 @@ data "aws_iam_policy_document" "blocks_data_protection" {
     ]
   }
 
-  # TIER 7: Logs (with Container Insights exception)
-  statement {
-    sid    = "DenyLogsQueryExceptContainerInsights"
-    effect = "Deny"
-    actions = [
-      "logs:StartQuery",
-    ]
-    not_resources = [
-      "arn:${local.partition}:logs:*:*:log-group:/aws/containerinsights/*/performance",
-      "arn:${local.partition}:logs:*:*:log-group:/aws/containerinsights/*/performance:*",
-    ]
-  }
-
-  # Deny direct log access, and listing query IDs (whose results GetQueryResults would return)
+  # TIER 7: Logs - deny direct log reads and all Logs Insights queries. StartQuery and GetQueryResults are denied on every log group: GetQueryResults takes only a query ID and cannot be scoped to a log group, so it would return the results of any query, including ones the customer's own staff run. Nothing Blocks runs uses Logs Insights in a customer account (the Container Insights exception from BLO-1021 is gone).
   statement {
     sid    = "DenyLogEventsAccess"
     effect = "Deny"
@@ -765,6 +712,8 @@ data "aws_iam_policy_document" "blocks_data_protection" {
       "logs:FilterLogEvents",
       "logs:GetLogRecord",
       "logs:StartLiveTail",
+      "logs:StartQuery",
+      "logs:GetQueryResults",
       "logs:DescribeQueries",
     ]
     resources = [
@@ -772,7 +721,7 @@ data "aws_iam_policy_document" "blocks_data_protection" {
     ]
   }
 
-  # TIER 8: User Directories & Identity
+  # TIER 8: User Directories & Identity - user pools, directories, IAM Identity Center users and groups, and the ListUsers calls of QuickSight, Connect, Chime, Amazon MQ and Transfer Family, which return staff names, emails and group membership
   statement {
     sid    = "DenyUserDirectoryAccess"
     effect = "Deny"
@@ -784,13 +733,21 @@ data "aws_iam_policy_document" "blocks_data_protection" {
       "iam:GetSSHPublicKey",
       "iam:GetServiceSpecificCredential",
       "iam:GetLoginProfile",
+      "identitystore:*",
+      "identitystore-auth:*",
+      "sso-directory:*",
+      "quicksight:ListUsers",
+      "connect:ListUsers",
+      "chime:ListUsers",
+      "mq:ListUsers",
+      "transfer:ListUsers",
     ]
     resources = [
       "*",
     ]
   }
 
-  # TIER 9: Code & Artifacts - blocks retrieval of source code, container image layers, package assets, and Lambda function definitions. cloudformation:GetTemplate returns the full template body, infrastructure code that can carry hardcoded secrets; stack metadata (DescribeStacks/ListStackResources) stays readable. The Lambda actions cover both direct reads and listing, since ListFunctions and ListVersionsByFunction also return FunctionConfiguration with Environment.Variables. ecs:DescribeTaskDefinition is not denied by this policy: the ECS Fargate rightsizing detector reads the task-level cpu/memory from it. The Step 1 CloudFormation templates deny it, together with ecs:DescribeTasks, in the read role's inline BlocksStep1Guardrails policy, and skip ECS Fargate rightsizing until Step 2.
+  # TIER 9: Code & Artifacts - blocks retrieval of source code, container image layers, package assets, Lambda function definitions and Lambda layers (GetLayerVersion* covers GetLayerVersion, GetLayerVersionByArn and GetLayerVersionPolicy; the first two return a download link for the layer code). cloudformation:GetTemplate returns the full template body, infrastructure code that can carry hardcoded secrets; stack metadata (DescribeStacks/ListStackResources) stays readable. The Lambda actions cover both direct reads and listing, since ListFunctions and ListVersionsByFunction also return FunctionConfiguration with Environment.Variables. ecs:DescribeTaskDefinition is not denied by this policy: the ECS Fargate rightsizing detector reads the task-level cpu/memory from it. The Step 1 CloudFormation templates deny it, together with ecs:DescribeTasks, in the read role's inline BlocksStep1Guardrails policy, and skip ECS Fargate rightsizing until Step 2.
   statement {
     sid    = "DenyCodeAccess"
     effect = "Deny"
@@ -807,6 +764,8 @@ data "aws_iam_policy_document" "blocks_data_protection" {
       "lambda:GetFunctionConfiguration",
       "lambda:ListFunctions",
       "lambda:ListVersionsByFunction",
+      "lambda:GetLayerVersion*",
+      "lambda:ListLayerVersions",
       "cloudformation:GetTemplate",
     ]
     resources = [
@@ -865,7 +824,7 @@ data "aws_iam_policy_document" "blocks_data_protection" {
     ]
   }
 
-  # TIER 11: Instance Access. DescribeInstanceAttribute (Attribute=userData), GetLaunchTemplateData, DescribeLaunchTemplateVersions (LaunchTemplateData.UserData) and autoscaling DescribeLaunchConfigurations (UserData) all return user-data, a common location for bootstrap secrets/credentials; cost/rightsizing reads instance configuration via DescribeInstances instead. Console output, console screenshots and password data expose live instance state and Windows administrator credentials, none of which cost analysis needs.
+  # TIER 11: Instance Access. DescribeInstanceAttribute (Attribute=userData), GetLaunchTemplateData, DescribeLaunchTemplateVersions (LaunchTemplateData.UserData) and autoscaling DescribeLaunchConfigurations (UserData) all return user-data, a common location for bootstrap secrets/credentials; cost/rightsizing reads instance configuration via DescribeInstances instead. Console output, console screenshots and password data expose live instance state and Windows administrator credentials, none of which cost analysis needs. SSM Run Command invocations (GetCommandInvocation; ListCommand* covers ListCommands and ListCommandInvocations) return command text and output from instances.
   statement {
     sid    = "DenyInstanceAccess"
     effect = "Deny"
@@ -877,6 +836,8 @@ data "aws_iam_policy_document" "blocks_data_protection" {
       "ec2:GetLaunchTemplateData",
       "ec2:DescribeLaunchTemplateVersions",
       "autoscaling:DescribeLaunchConfigurations",
+      "ssm:GetCommandInvocation",
+      "ssm:ListCommand*",
     ]
     resources = [
       "*",
@@ -897,7 +858,7 @@ data "aws_iam_policy_document" "blocks_data_protection" {
     ]
   }
 
-  # Additional sensitive operations
+  # Additional sensitive operations: message and execution payloads, support case text and attachments, and request-level telemetry (X-Ray traces and trace summaries, WAF sampled requests, Performance Insights full SQL text). pi:DescribeDimensionKeys stays allowed: Blocks groups database load by wait event and application with it and never keeps SQL text, user or host.
   statement {
     sid    = "DenyOtherSensitiveOperations"
     effect = "Deny"
@@ -907,6 +868,15 @@ data "aws_iam_policy_document" "blocks_data_protection" {
       "apigateway:GET",
       "states:GetExecutionHistory",
       "states:DescribeExecution",
+      "support:DescribeCases",
+      "support:DescribeCommunications",
+      "support:DescribeAttachment",
+      "xray:BatchGetTraces",
+      "xray:GetTrace*",
+      "wafv2:GetSampledRequests",
+      "waf-regional:GetSampledRequests",
+      "waf:GetSampledRequests",
+      "pi:GetDimensionKeyDetails",
     ]
     resources = [
       "*",

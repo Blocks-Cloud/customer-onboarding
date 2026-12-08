@@ -4,6 +4,24 @@
 > **This changelog starts at v0.2.5.** Older releases are available as git tags. The v0.2.5 section is a
 > baseline of what that release deploys; later releases list only their changes, permissions first.
 
+## v0.2.27 (2026-12-08)
+
+### Permissions
+- Step 1: Savings estimation and Step 2: Blocks membership, management and member accounts: the data protection policies now deny `logs:StartQuery` and `logs:GetQueryResults` on every log group. The Container Insights performance log group exception from v0.2.20 is removed. `logs:GetQueryResults` can't be limited to a log group, so without the deny it would return the results of any Logs Insights query, including your own staff's.
+- Step 1: Savings estimation, management and member accounts: the custom read policy no longer allows `logs:StartQuery` and `logs:GetQueryResults` (the Container Insights query permission). Blocks does not use Logs Insights in your accounts.
+- Step 1: Savings estimation and Step 2: Blocks membership, management and member accounts: the data protection policies now also deny `lambda:GetLayerVersion*` and `lambda:ListLayerVersions` (Lambda layer code download links), `ssm:GetCommandInvocation` and `ssm:ListCommand*` (Run Command text and output), `quicksight:ListUsers`, `connect:ListUsers`, `chime:ListUsers`, `mq:ListUsers` and `transfer:ListUsers` (staff names and emails), `support:DescribeCases`, `support:DescribeCommunications` and `support:DescribeAttachment` (support case text and attachments), `xray:BatchGetTraces`, `xray:GetTrace*`, `wafv2:GetSampledRequests`, `waf-regional:GetSampledRequests`, `waf:GetSampledRequests` and `pi:GetDimensionKeyDetails` (request-level telemetry and full SQL text). Step 1 already denied `lambda:GetLayerVersion`; the wildcard adds `GetLayerVersionByArn` and `GetLayerVersionPolicy`.
+- Step 2: Blocks membership, management and member accounts: the data protection policy now denies `identitystore:*`, `identitystore-auth:*` and `sso-directory:*` (IAM Identity Center users and groups). Step 1 already denied them; they move to the user directory deny there, with no change in effect.
+- Step 2: Blocks membership, management account: `BlocksExecutionRole` no longer has `organizations:InviteAccountToOrganization`, `organizations:AcceptHandshake`, `organizations:DescribeHandshake`, `organizations:ListHandshakesForOrganization`, `organizations:CancelHandshake`, `organizations:CreateOrganizationalUnit` or `organizations:DescribeOrganization` in its write policy. These served an account transfer flow that no longer runs.
+- Step 2: Blocks membership, management account: `organizations:MoveAccount` on `BlocksExecutionRole` is now limited to your organization's accounts, its root and the `BlocksOptimization` OU, instead of all resources. Accounts can only be moved between the root and that OU.
+- Step 2: Blocks membership, management account, CloudFormation only: `BlocksOnboardingLambdaRole` (the role used by the stack's own setup Lambdas, not assumable by Blocks) gets `organizations:MoveAccount` from a new inline policy `BlocksOnboardingMoveAccountPolicy`, limited to your organization's accounts, its root and the `BlocksOptimization` OU, instead of on all resources.
+- Step 2: Blocks membership, management account: `BlocksExecutionRole` no longer has `support:DescribeCases` or `support:AddCommunicationToCase`; it keeps only `support:CreateCase` to request an account quota increase.
+- Step 2: Blocks membership, management and member accounts: `BlocksExecutionRole` no longer has `sns:*` on `Blocks*` topics or `events:PutRule`, `events:PutTargets`, `events:DeleteRule`, `events:RemoveTargets`, `events:CreateEventBus`, `events:DeleteEventBus` and `events:PutEvents` on `Blocks*` rules and event buses. Nothing used them; the stack's own rules are created by CloudFormation.
+- Step 2: Blocks membership, organization-wide: the `BlocksGovernanceDenyPolicy` SCP no longer exempts `BlocksPoolAccountTransferRole`. Only `BlocksExecutionRole` and AWS service-linked roles are exempt.
+- Step 2: Blocks membership, management account, CloudFormation only: the StackSet execution role can now call `events:TagResource`, `events:UntagResource` and `events:ListTagsForResource` on `Blocks*` rules. The StackSet's version tag is applied to the event forwarding rules, and each update logged an access denied error per rule per region without these.
+
+### Changed
+- Step 2: Blocks membership: ECS `DeleteService` calls are now forwarded to Blocks along with `UpdateService`, so Blocks can confirm that an idle ECS service was removed.
+
 ## v0.2.26 (2026-12-02)
 
 - Maintenance release, no changes to deployed resources.

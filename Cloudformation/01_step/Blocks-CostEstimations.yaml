@@ -7,12 +7,12 @@ Description: >
   Deploys the same role to all linked accounts via a StackSet to gain organization-wide cost visibility.
 
 Metadata:
-  TemplateVersion: "0.2.26" #  x-release-please-version
+  TemplateVersion: "0.2.27" #  x-release-please-version
 
 Mappings:
   TemplateConfig:
     Constants:
-      Version: "0.2.26" #  x-release-please-version
+      Version: "0.2.27" #  x-release-please-version
 
 Rules:
   EnforceUsEast1:
@@ -526,14 +526,6 @@ Resources:
             Action:
               - elasticloadbalancing:DescribeRules
             Resource: "*"
-          # CloudWatch Logs Insights - Container Insights performance log queries only (restricted by data protection policy)
-          # Services: CloudWatch Logs
-          - Sid: ContainerInsightsAnalysis
-            Effect: Allow
-            Action:
-              - logs:StartQuery
-              - logs:GetQueryResults
-            Resource: "*"
           # CloudFormation - Stack event and resource discovery for deployment debugging
           # Services: CloudFormation
           - Sid: CloudFormationDeploymentDiscovery
@@ -759,15 +751,7 @@ Resources:
               - glue:GetPartition
               - glue:GetPartitions
             Resource: "*"
-          # TIER 7: Logs (with Container Insights exception)
-          - Sid: DenyLogsQueryExceptContainerInsights
-            Effect: Deny
-            Action:
-              - logs:StartQuery
-            NotResource:
-              - !Sub "arn:${AWS::Partition}:logs:*:*:log-group:/aws/containerinsights/*/performance"
-              - !Sub "arn:${AWS::Partition}:logs:*:*:log-group:/aws/containerinsights/*/performance:*"
-          # Deny direct log access, and listing query IDs (whose results GetQueryResults would return)
+          # TIER 7: Logs - deny direct log reads and all Logs Insights queries. StartQuery and GetQueryResults are denied on every log group: GetQueryResults takes only a query ID and cannot be scoped to a log group, so it would return the results of any query, including ones the customer's own staff run. Nothing Blocks runs uses Logs Insights in a customer account (the Container Insights exception from BLO-1021 is gone).
           - Sid: DenyLogEventsAccess
             Effect: Deny
             Action:
@@ -775,9 +759,11 @@ Resources:
               - logs:FilterLogEvents
               - logs:GetLogRecord
               - logs:StartLiveTail
+              - logs:StartQuery
+              - logs:GetQueryResults
               - logs:DescribeQueries
             Resource: "*"
-          # TIER 8: User Directories & Identity
+          # TIER 8: User Directories & Identity - user pools, directories, IAM Identity Center users and groups, and the ListUsers calls of QuickSight, Connect, Chime, Amazon MQ and Transfer Family, which return staff names, emails and group membership
           - Sid: DenyUserDirectoryAccess
             Effect: Deny
             Action:
@@ -788,8 +774,16 @@ Resources:
               - iam:GetSSHPublicKey
               - iam:GetServiceSpecificCredential
               - iam:GetLoginProfile
+              - identitystore:*
+              - identitystore-auth:*
+              - sso-directory:*
+              - quicksight:ListUsers
+              - connect:ListUsers
+              - chime:ListUsers
+              - mq:ListUsers
+              - transfer:ListUsers
             Resource: "*"
-          # TIER 9: Code & Artifacts - blocks retrieval of source code, container image layers, package assets, and Lambda function definitions. cloudformation:GetTemplate returns the full template body, infrastructure code that can carry hardcoded secrets; stack metadata (DescribeStacks/ListStackResources) stays readable. The Lambda actions cover both direct reads and listing, since ListFunctions and ListVersionsByFunction also return FunctionConfiguration with Environment.Variables. ecs:DescribeTaskDefinition is not denied by this policy: the ECS Fargate rightsizing detector reads the task-level cpu/memory from it. The Step 1 CloudFormation templates deny it, together with ecs:DescribeTasks, in the read role's inline BlocksStep1Guardrails policy, and skip ECS Fargate rightsizing until Step 2.
+          # TIER 9: Code & Artifacts - blocks retrieval of source code, container image layers, package assets, Lambda function definitions and Lambda layers (GetLayerVersion* covers GetLayerVersion, GetLayerVersionByArn and GetLayerVersionPolicy; the first two return a download link for the layer code). cloudformation:GetTemplate returns the full template body, infrastructure code that can carry hardcoded secrets; stack metadata (DescribeStacks/ListStackResources) stays readable. The Lambda actions cover both direct reads and listing, since ListFunctions and ListVersionsByFunction also return FunctionConfiguration with Environment.Variables. ecs:DescribeTaskDefinition is not denied by this policy: the ECS Fargate rightsizing detector reads the task-level cpu/memory from it. The Step 1 CloudFormation templates deny it, together with ecs:DescribeTasks, in the read role's inline BlocksStep1Guardrails policy, and skip ECS Fargate rightsizing until Step 2.
           - Sid: DenyCodeAccess
             Effect: Deny
             Action:
@@ -805,6 +799,8 @@ Resources:
               - lambda:GetFunctionConfiguration
               - lambda:ListFunctions
               - lambda:ListVersionsByFunction
+              - lambda:GetLayerVersion*
+              - lambda:ListLayerVersions
               - cloudformation:GetTemplate
             Resource: "*"
           # TIER 9: Deployment configuration - same reason as the Lambda denies in DenyCodeAccess: these calls return environment variables, build specs, layer code links or instance logs, which can carry secrets. Inventory stays readable through ec2:DescribeInstances, autoscaling:Describe*, elasticbeanstalk:DescribeEnvironments and codebuild:ListProjects.
@@ -816,7 +812,6 @@ Resources:
               - elasticbeanstalk:RetrieveEnvironmentInfo
               - amplify:*
               - codebuild:BatchGet*
-              - lambda:GetLayerVersion
             Resource: "*"
           # TIER 10: Machine Learning Data
           - Sid: DenyMachineLearningData
@@ -851,7 +846,7 @@ Resources:
               - lex:ListAggregatedUtterances
               - lex:List*AnalyticsData
             Resource: "*"
-          # TIER 11: Instance Access. DescribeInstanceAttribute (Attribute=userData), GetLaunchTemplateData, DescribeLaunchTemplateVersions (LaunchTemplateData.UserData) and autoscaling DescribeLaunchConfigurations (UserData) all return user-data, a common location for bootstrap secrets/credentials; cost/rightsizing reads instance configuration via DescribeInstances instead. Console output, console screenshots and password data expose live instance state and Windows administrator credentials, none of which cost analysis needs.
+          # TIER 11: Instance Access. DescribeInstanceAttribute (Attribute=userData), GetLaunchTemplateData, DescribeLaunchTemplateVersions (LaunchTemplateData.UserData) and autoscaling DescribeLaunchConfigurations (UserData) all return user-data, a common location for bootstrap secrets/credentials; cost/rightsizing reads instance configuration via DescribeInstances instead. Console output, console screenshots and password data expose live instance state and Windows administrator credentials, none of which cost analysis needs. SSM Run Command invocations (GetCommandInvocation; ListCommand* covers ListCommands and ListCommandInvocations) return command text and output from instances.
           - Sid: DenyInstanceAccess
             Effect: Deny
             Action:
@@ -862,6 +857,8 @@ Resources:
               - ec2:GetLaunchTemplateData
               - ec2:DescribeLaunchTemplateVersions
               - autoscaling:DescribeLaunchConfigurations
+              - ssm:GetCommandInvocation
+              - ssm:ListCommand*
             Resource: "*"
           - Sid: DenyLightsailContentAccess
             Effect: Deny
@@ -871,7 +868,7 @@ Resources:
               - lightsail:GetRelationalDatabaseLogEvents
               - lightsail:GetRelationalDatabaseLogStreams
             Resource: "*"
-          # Additional sensitive operations
+          # Additional sensitive operations: message and execution payloads, support case text and attachments, and request-level telemetry (X-Ray traces and trace summaries, WAF sampled requests, Performance Insights full SQL text). pi:DescribeDimensionKeys stays allowed: Blocks groups database load by wait event and application with it and never keeps SQL text, user or host.
           - Sid: DenyOtherSensitiveOperations
             Effect: Deny
             Action:
@@ -880,6 +877,15 @@ Resources:
               - apigateway:GET
               - states:GetExecutionHistory
               - states:DescribeExecution
+              - support:DescribeCases
+              - support:DescribeCommunications
+              - support:DescribeAttachment
+              - xray:BatchGetTraces
+              - xray:GetTrace*
+              - wafv2:GetSampledRequests
+              - waf-regional:GetSampledRequests
+              - waf:GetSampledRequests
+              - pi:GetDimensionKeyDetails
             Resource: "*"
           # Step 1 only: security findings, vulnerability reports, audit evidence and identity-directory contents. Cost estimation never needs them, so Step 1 denies them. Configuration metadata (for example security group rules) and Trusted Advisor checks, which Blocks uses for cost recommendations, stay readable. Step 2 keeps them readable because Blocks actively helps with security there.
           - Sid: DenySecurityFindings
@@ -896,9 +902,6 @@ Resources:
               - securityagent:*
               - shield:*
               - fms:*
-              - identitystore:*
-              - identitystore-auth:*
-              - sso-directory:*
             Resource: "*"
 
   # ==== END GENERATED IAM POLICIES ====
