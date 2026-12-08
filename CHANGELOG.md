@@ -4,6 +4,14 @@
 > **This changelog starts at v0.2.5.** Older releases are available as git tags. The v0.2.5 section is a
 > baseline of what that release deploys; later releases list only their changes, permissions first.
 
+## v0.2.26 (2026-12-02)
+
+- Maintenance release, no changes to deployed resources.
+
+## v0.2.25 (2026-12-01)
+
+- Maintenance release, no changes to deployed resources.
+
 ## v0.2.24 (2026-11-30)
 
 ### Permissions
