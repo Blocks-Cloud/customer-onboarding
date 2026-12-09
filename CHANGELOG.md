@@ -4,6 +4,18 @@
 > **This changelog starts at v0.2.5.** Older releases are available as git tags. The v0.2.5 section is a
 > baseline of what that release deploys; later releases list only their changes, permissions first.
 
+## v0.2.28 (2026-12-09)
+
+### Permissions
+- Step 1: Savings estimation, management and member accounts: the custom read policy no longer allows `ecr:DescribeImages`, `ecr:GetLifecyclePolicy`, `es:ListDomainNames`, `eks:ListClusters`, `eks:DescribeCluster`, `backup:GetBackupPlan` and `backup:GetBackupSelection`. The role's AWS managed base policy (`ViewOnlyAccess` in CloudFormation, `ReadOnlyAccess` in Terraform) already grants them, so what the role can do does not change.
+- Step 2: Blocks membership, management account: `organizations:EnableAWSServiceAccess` on `BlocksExecutionRole` is now limited to CloudTrail (`organizations:ServicePrincipal` = `cloudtrail.amazonaws.com`), which creating the organization trail requires. Before this change the role could turn on trusted access for any AWS service in your organization.
+- Step 2: Blocks membership, management account, CloudFormation only: `BlocksOnboardingLambdaRole` (the role used by the stack's own setup Lambdas, not assumable by Blocks) can now call `organizations:EnableAWSServiceAccess` only for `cost-optimization-hub.bcm.amazonaws.com`, `compute-optimizer.amazonaws.com`, `stacksets.cloudformation.amazonaws.com` and `member.org.stacksets.cloudformation.amazonaws.com`, the services the stack enables at deploy time. Before this change it could turn on trusted access for any service.
+- Step 2: Blocks membership, management and member accounts: `BlocksExecutionRole` no longer has `budgets:ViewBudget` or `budgets:ModifyBudget`. Blocks cannot create, change or delete your budgets.
+- Step 2: Blocks membership, management account: `BlocksExecutionRole` no longer has `bcm-data-exports:*` or `cur:*`. It now has `bcm-data-exports:CreateExport` and `bcm-data-exports:GetTable` on the CUR 2.0 table (`COST_AND_USAGE_REPORT`); `bcm-data-exports:GetExport`, `bcm-data-exports:UpdateExport` and `bcm-data-exports:DeleteExport` only on the Blocks export (`blocks-cur-data-*`); and `bcm-data-exports:ListExports` and `cur:PutReportDefinition`, which AWS requires to create a CUR 2.0 export. Blocks can no longer change or delete data exports or legacy Cost and Usage Report definitions you created yourself.
+
+### Fixed
+- Step 2: Blocks membership, Terraform only: the default event forwarding template for member accounts (`event_forwarding_template_url`) still pointed at an older version of the template. It now points at the current version.
+
 ## v0.2.27 (2026-12-08)
 
 ### Permissions

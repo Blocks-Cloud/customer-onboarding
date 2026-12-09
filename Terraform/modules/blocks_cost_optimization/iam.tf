@@ -82,7 +82,7 @@ data "aws_iam_policy_document" "blocks_cost_optimization_write" {
     ]
   }
 
-  # Organization Management - Manage organization structure and service integrations
+  # Organization Management - Tag organization resources and read the organization structure
   # Services: Organizations
   statement {
     sid    = "OrgManagementWrite"
@@ -90,7 +90,6 @@ data "aws_iam_policy_document" "blocks_cost_optimization_write" {
     actions = [
       "organizations:TagResource",
       "organizations:UntagResource",
-      "organizations:EnableAWSServiceAccess",
       "organizations:ListRoots",
       "organizations:ListOrganizationalUnitsForParent",
       "organizations:ListParents",
@@ -98,6 +97,24 @@ data "aws_iam_policy_document" "blocks_cost_optimization_write" {
     resources = [
       "*",
     ]
+  }
+
+  # Organizations - Enable trusted access for CloudTrail only, which creating the organization trail requires. Blocks cannot enable trusted access for any other service with this role. The stack's own setup Lambda enables the other services Step 2 needs at deploy time
+  # Services: Organizations, CloudTrail
+  statement {
+    sid    = "EnableCloudTrailServiceAccess"
+    effect = "Allow"
+    actions = [
+      "organizations:EnableAWSServiceAccess",
+    ]
+    resources = [
+      "*",
+    ]
+    condition {
+      test     = "StringEquals"
+      variable = "organizations:ServicePrincipal"
+      values   = ["cloudtrail.amazonaws.com"]
+    }
   }
 
   # Move accounts between the organization root and the BlocksOptimization OU only (puts a Blocks-managed account back into the OU). MoveAccount authorizes the account, its source parent and its destination parent, so no other OU can be a source or destination. IAM cannot tell source from destination, so a move from the OU to the root is also allowed
@@ -115,14 +132,12 @@ data "aws_iam_policy_document" "blocks_cost_optimization_write" {
     ]
   }
 
-  # Governance & Monitoring - Budgets, anomaly detection, and service quotas. ViewBudget and ModifyBudget authorize the full budget CRUD surface; the Budget Action APIs are intentionally not granted, since they can attach IAM policies or stop EC2/RDS instances when a threshold trips.
-  # Services: Budgets, Cost Explorer, Billing, Account, Service Quotas, IAM
+  # Governance & Monitoring - Anomaly detection, commitment analysis and service quotas. No AWS Budgets write is granted: Blocks cannot create, change or delete budgets, and the Budget Action APIs are not granted either.
+  # Services: Cost Explorer, Billing, Account, Service Quotas, IAM
   statement {
     sid    = "GovernanceWrite"
     effect = "Allow"
     actions = [
-      "budgets:ViewBudget",
-      "budgets:ModifyBudget",
       "ce:CreateAnomalyMonitor",
       "ce:CreateAnomalySubscription",
       "ce:UpdateAnomalyMonitor",
@@ -190,14 +205,45 @@ data "aws_iam_policy_document" "blocks_cost_optimization_write" {
     ]
   }
 
-  # Data Exports - Create and manage BCM Data Exports (CUR 2.0)
+  # Data Exports - Create a CUR 2.0 export and read the CUR 2.0 table definition. Limited to the COST_AND_USAGE_REPORT table. Creating an export cannot change an existing one; Blocks creates one export, blocks-cur-data-<id>, which writes to the Blocks CUR bucket
   # Services: BCM Data Exports
   statement {
-    sid    = "DataExportsWrite"
+    sid    = "DataExportsCreate"
     effect = "Allow"
     actions = [
-      "bcm-data-exports:*",
-      "cur:*",
+      "bcm-data-exports:CreateExport",
+      "bcm-data-exports:GetTable",
+    ]
+    resources = [
+      "arn:aws:bcm-data-exports:*:*:table/COST_AND_USAGE_REPORT",
+      "arn:aws:bcm-data-exports:*:*:export/*",
+    ]
+  }
+
+  # Data Exports - Read, update and delete only the export Blocks created (name starts with blocks-cur-data-). Exports you created yourself cannot be changed or deleted with this role. UpdateExport is also checked against the table, so the CUR 2.0 table is listed
+  # Services: BCM Data Exports
+  statement {
+    sid    = "DataExportsManageBlocksExport"
+    effect = "Allow"
+    actions = [
+      "bcm-data-exports:GetExport",
+      "bcm-data-exports:UpdateExport",
+      "bcm-data-exports:DeleteExport",
+    ]
+    resources = [
+      "arn:aws:bcm-data-exports:*:*:export/blocks-cur-data-*",
+      "arn:aws:bcm-data-exports:*:*:table/COST_AND_USAGE_REPORT",
+    ]
+  }
+
+  # Data Exports - ListExports has no resource to limit it to. cur:PutReportDefinition is the one legacy Cost and Usage Report action AWS requires for bcm-data-exports:CreateExport on the CUR 2.0 table; it cannot modify or delete an existing report definition, and no other cur: action is granted
+  # Services: BCM Data Exports, Cost and Usage Report
+  statement {
+    sid    = "DataExportsListAndCurDependency"
+    effect = "Allow"
+    actions = [
+      "bcm-data-exports:ListExports",
+      "cur:PutReportDefinition",
     ]
     resources = [
       "*",
@@ -626,7 +672,7 @@ data "aws_iam_policy_document" "blocks_data_protection" {
     ]
   }
 
-  # TIER 4: Enterprise search data plane. kendra:Query is granted by AWS-managed ReadOnlyAccess and returns DocumentExcerpt text out of the customer's index - the same class of exposure as the OpenSearch data plane above. GetQuerySuggestions returns query strings derived from real end-user searches. kendra:Retrieve is not in ReadOnlyAccess today and is denied as forward cover. Cost analysis reads DescribeIndex/ListIndices/ListDataSources metadata (edition, capacity units, storage) instead.
+  # TIER 4: Enterprise search data plane. kendra:Query is granted by AWS-managed ReadOnlyAccess and returns DocumentExcerpt text out of the customer's index - the same class of exposure as the OpenSearch data plane above. GetQuerySuggestions returns query strings derived from real end-user searches. kendra:Retrieve is not in ReadOnlyAccess today and is denied as forward cover. Cost analysis reads DescribeIndex/ListIndices/ListDataSources metadata (edition, capacity units, storage) instead; of these, job-function/ViewOnlyAccess (the Step 1 CloudFormation base policy) grants only ListDataSources.
   # Services: Amazon Kendra
   statement {
     sid    = "DenyEnterpriseSearchDataPlane"
@@ -789,7 +835,7 @@ data "aws_iam_policy_document" "blocks_data_protection" {
     ]
   }
 
-  # TIER 10: Generative AI content. Not granted by any Blocks statement; inherited from AWS-managed ReadOnlyAccess, so an explicit Deny is the only way to close it. GetPrompt returns the stored prompt template text (customer IP, frequently with embedded few-shot examples containing real data) and is matched exactly, so the cost-relevant GetPromptRouter stays readable. GetAgent* covers GetAgent/GetAgentVersion, which return the agent instruction plus promptOverrideConfiguration.basePromptTemplate - effectively the system prompt, which commonly carries internal business rules - as well as GetAgentActionGroup (tool/API schemas) and GetAgentCollaborator (collaborationInstruction). GetFlow* covers flow definitions, whose prompt nodes embed inline prompt text. The agentcore memory and event reads return stored end-user conversation content verbatim. bedrock:Retrieve* (Retrieve, RetrieveAndGenerate) returns document chunks out of the customer knowledge base; it is not in ReadOnlyAccess today and is denied as forward cover. Prefix wildcards are deliberate: they also close equivalents AWS adds later. Cost analysis reads model, throughput and job metadata instead - GetFoundationModel, Get/ListProvisionedModelThroughputs, ListAgents/ListPrompts/ListKnowledgeBases and GetModelInvocationJob (verified: returns only S3 pointers, never request content) all stay allowed.
+  # TIER 10: Generative AI content. Not granted by any Blocks statement; inherited from the role's AWS-managed base policy, so an explicit Deny is the only way to close it. That base policy is ReadOnlyAccess, except in the Step 1 CloudFormation templates, which attach job-function/ViewOnlyAccess; ViewOnlyAccess also grants the bedrock:GetAgent* and bedrock:GetFlow* reads denied here. GetPrompt returns the stored prompt template text (customer IP, frequently with embedded few-shot examples containing real data) and is matched exactly, so the cost-relevant GetPromptRouter stays readable. GetAgent* covers GetAgent/GetAgentVersion, which return the agent instruction plus promptOverrideConfiguration.basePromptTemplate - effectively the system prompt, which commonly carries internal business rules - as well as GetAgentActionGroup (tool/API schemas) and GetAgentCollaborator (collaborationInstruction). GetFlow* covers flow definitions, whose prompt nodes embed inline prompt text. The agentcore memory and event reads return stored end-user conversation content verbatim. bedrock:Retrieve* (Retrieve, RetrieveAndGenerate) returns document chunks out of the customer knowledge base; it is not in ReadOnlyAccess today and is denied as forward cover. Prefix wildcards are deliberate: they also close equivalents AWS adds later. Cost analysis reads model, throughput and job metadata instead - GetFoundationModel, Get/ListProvisionedModelThroughputs, ListAgents/ListPrompts/ListKnowledgeBases and GetModelInvocationJob (verified: returns only S3 pointers, never request content) all stay allowed.
   # Services: Amazon Bedrock, Amazon Bedrock AgentCore
   statement {
     sid    = "DenyGenAIContentAccess"
@@ -807,7 +853,7 @@ data "aws_iam_policy_document" "blocks_data_protection" {
     ]
   }
 
-  # TIER 10: Speech and conversational content. AWS-managed ReadOnlyAccess grants transcribe:Get*/List* and lex:Get*, and those Get families are content reads end to end, so they are denied as families rather than enumerated. Several of them hand out content via a URL the S3 object deny cannot reach: GetTranscriptionJob/GetMedicalTranscriptionJob/GetCallAnalyticsJob/GetMedicalScribeJob return Transcript.TranscriptFileUri (also RedactedTranscriptFileUri, ClinicalDocumentUri), which per the API model is a temporary pre-signed URI into a service-managed bucket whenever the job ran without OutputBucketName - fetched over plain HTTPS with no IAM evaluation at all. The same applies to DownloadUri on GetVocabulary/GetMedicalVocabulary/GetVocabularyFilter, to lex GetExport.url and to lex v2 DescribeExport.downloadUrl. lex GetUtterancesView.utterances and GetSession (messages, sessionAttributes, dialogAction) return end-user conversation text verbatim, GetBotChannelAssociation(s).botConfiguration carries channel integration credentials, and the lex v2 analytics reads (ListAggregatedUtterances, ListUtteranceAnalyticsData, ListSessionAnalyticsData) return utterance and session content - those three are not in ReadOnlyAccess today and are denied as forward cover. Cost analysis reads inventory instead: ListTranscriptionJobs, ListVocabularies, lex ListBots/ListBotVersions/DescribeBot are all still allowed.
+  # TIER 10: Speech and conversational content. AWS-managed ReadOnlyAccess grants transcribe:Get*/List* and lex:Get* (job-function/ViewOnlyAccess, the Step 1 CloudFormation base policy, grants no Transcribe action, but does grant several lex:Get* reads, GetUtterancesView and GetBotChannelAssociations among them), and those Get families are content reads end to end, so they are denied as families rather than enumerated. Several of them hand out content via a URL the S3 object deny cannot reach: GetTranscriptionJob/GetMedicalTranscriptionJob/GetCallAnalyticsJob/GetMedicalScribeJob return Transcript.TranscriptFileUri (also RedactedTranscriptFileUri, ClinicalDocumentUri), which per the API model is a temporary pre-signed URI into a service-managed bucket whenever the job ran without OutputBucketName - fetched over plain HTTPS with no IAM evaluation at all. The same applies to DownloadUri on GetVocabulary/GetMedicalVocabulary/GetVocabularyFilter, to lex GetExport.url and to lex v2 DescribeExport.downloadUrl. lex GetUtterancesView.utterances and GetSession (messages, sessionAttributes, dialogAction) return end-user conversation text verbatim, GetBotChannelAssociation(s).botConfiguration carries channel integration credentials, and the lex v2 analytics reads (ListAggregatedUtterances, ListUtteranceAnalyticsData, ListSessionAnalyticsData) return utterance and session content - those three are not in ReadOnlyAccess today and are denied as forward cover. Cost analysis reads inventory instead: ListTranscriptionJobs, ListVocabularies, lex ListBots/ListBotVersions/DescribeBot are not denied. ReadOnlyAccess grants them; ViewOnlyAccess does not, so the Step 1 CloudFormation role cannot call them.
   # Services: Amazon Transcribe, Amazon Lex, Amazon Lex V2
   statement {
     sid    = "DenySpeechAndConversationContent"
