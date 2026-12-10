@@ -4,6 +4,12 @@
 > **This changelog starts at v0.2.5.** Older releases are available as git tags. The v0.2.5 section is a
 > baseline of what that release deploys; later releases list only their changes, permissions first.
 
+## v0.2.29 (2026-12-10)
+
+### Permissions
+- Step 1: Savings estimation and Step 2: Blocks membership, management and member accounts: the data protection policies now also deny `iam:ListUsers`, `iam:GenerateCredentialReport` and `iam:GetCredentialReport`. Blocks can no longer list your IAM users or read the IAM credential report, which return staff user names and are not needed for cost analysis.
+- Step 1: Savings estimation and Step 2: Blocks membership, management and member accounts: in the data protection policies, `connect:ListRealtimeContactAnalysisSegments` and `connect:ListRealtimeContactAnalysisSegmentsV2` are now denied as `connect:ListRealtimeContactAnalysisSegments*`, `rds:DownloadDBLogFilePortion` and `rds:DownloadCompleteDBLogFile` as `rds:Download*`, and `lightsail:GetRelationalDatabaseLogEvents` and `lightsail:GetRelationalDatabaseLogStreams` as `lightsail:GetRelationalDatabaseLog*`. The wildcards match the same actions, so what is denied does not change; this keeps the Step 1 policy under the IAM policy size limit.
+
 ## v0.2.28 (2026-12-09)
 
 ### Permissions

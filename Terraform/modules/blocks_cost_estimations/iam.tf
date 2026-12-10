@@ -331,8 +331,7 @@ data "aws_iam_policy_document" "blocks_data_protection" {
       "connect:ListContactReferences",
       "connect:ListContactEvaluations",
       "connect:DescribeContactEvaluation",
-      "connect:ListRealtimeContactAnalysisSegments",
-      "connect:ListRealtimeContactAnalysisSegmentsV2",
+      "connect:ListRealtimeContactAnalysisSegments*",
       "connect:GetFederationToken",
       "sns:GetSMSAttributes",
       "sns:ListPlatformApplications",
@@ -379,8 +378,7 @@ data "aws_iam_policy_document" "blocks_data_protection" {
       "dynamodb:Scan",
       "dynamodb:GetRecords",
       "dynamodb:GetShardIterator",
-      "rds:DownloadDBLogFilePortion",
-      "rds:DownloadCompleteDBLogFile",
+      "rds:Download*",
       "rds-data:*",
       "redshift-data:*",
       "dynamodb:PartiQLSelect",
@@ -496,7 +494,7 @@ data "aws_iam_policy_document" "blocks_data_protection" {
     ]
   }
 
-  # TIER 8: User Directories & Identity - user pools, directories, IAM Identity Center users and groups, and the ListUsers calls of QuickSight, Connect, Chime, Amazon MQ and Transfer Family, which return staff names, emails and group membership
+  # TIER 8: User Directories & Identity - user pools, directories, IAM Identity Center users and groups, the IAM user list and credential report, and the ListUsers calls of QuickSight, Connect, Chime, Amazon MQ and Transfer Family, which return staff names, emails and group membership
   statement {
     sid    = "DenyUserDirectoryAccess"
     effect = "Deny"
@@ -508,6 +506,9 @@ data "aws_iam_policy_document" "blocks_data_protection" {
       "iam:GetSSHPublicKey",
       "iam:GetServiceSpecificCredential",
       "iam:GetLoginProfile",
+      "iam:ListUsers",
+      "iam:GenerateCredentialReport",
+      "iam:GetCredentialReport",
       "identitystore:*",
       "identitystore-auth:*",
       "sso-directory:*",
@@ -641,8 +642,7 @@ data "aws_iam_policy_document" "blocks_data_protection" {
     actions = [
       "lightsail:GetContainerServices",
       "lightsail:GetContainerServiceDeployments",
-      "lightsail:GetRelationalDatabaseLogEvents",
-      "lightsail:GetRelationalDatabaseLogStreams",
+      "lightsail:GetRelationalDatabaseLog*",
     ]
     resources = [
       "*",

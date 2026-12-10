@@ -9,7 +9,7 @@ Description: >
   compute, storage, database, and monitoring services.
 
 Metadata:
-  TemplateVersion: "0.2.28" # x-release-please-version
+  TemplateVersion: "0.2.29" # x-release-please-version
 
 Parameters:
   BlocksCustomerId:
@@ -268,8 +268,7 @@ Resources:
               - connect:ListContactReferences
               - connect:ListContactEvaluations
               - connect:DescribeContactEvaluation
-              - connect:ListRealtimeContactAnalysisSegments
-              - connect:ListRealtimeContactAnalysisSegmentsV2
+              - connect:ListRealtimeContactAnalysisSegments*
               - connect:GetFederationToken
               - sns:GetSMSAttributes
               - sns:ListPlatformApplications
@@ -304,8 +303,7 @@ Resources:
               - dynamodb:Scan
               - dynamodb:GetRecords
               - dynamodb:GetShardIterator
-              - rds:DownloadDBLogFilePortion
-              - rds:DownloadCompleteDBLogFile
+              - rds:Download*
               - rds-data:*
               - redshift-data:*
               - dynamodb:PartiQLSelect
@@ -374,7 +372,7 @@ Resources:
               - logs:GetQueryResults
               - logs:DescribeQueries
             Resource: "*"
-          # TIER 8: User Directories & Identity - user pools, directories, IAM Identity Center users and groups, and the ListUsers calls of QuickSight, Connect, Chime, Amazon MQ and Transfer Family, which return staff names, emails and group membership
+          # TIER 8: User Directories & Identity - user pools, directories, IAM Identity Center users and groups, the IAM user list and credential report, and the ListUsers calls of QuickSight, Connect, Chime, Amazon MQ and Transfer Family, which return staff names, emails and group membership
           - Sid: DenyUserDirectoryAccess
             Effect: Deny
             Action:
@@ -385,6 +383,9 @@ Resources:
               - iam:GetSSHPublicKey
               - iam:GetServiceSpecificCredential
               - iam:GetLoginProfile
+              - iam:ListUsers
+              - iam:GenerateCredentialReport
+              - iam:GetCredentialReport
               - identitystore:*
               - identitystore-auth:*
               - sso-directory:*
@@ -476,8 +477,7 @@ Resources:
             Action:
               - lightsail:GetContainerServices
               - lightsail:GetContainerServiceDeployments
-              - lightsail:GetRelationalDatabaseLogEvents
-              - lightsail:GetRelationalDatabaseLogStreams
+              - lightsail:GetRelationalDatabaseLog*
             Resource: "*"
           # Additional sensitive operations: message and execution payloads, support case text and attachments, and request-level telemetry (X-Ray traces and trace summaries, WAF sampled requests, Performance Insights full SQL text). pi:DescribeDimensionKeys stays allowed: Blocks groups database load by wait event and application with it and never keeps SQL text, user or host.
           - Sid: DenyOtherSensitiveOperations
