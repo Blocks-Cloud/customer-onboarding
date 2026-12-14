@@ -143,12 +143,25 @@ def amount_cents(r):
     return cents((r.get("amount") or {}).get("value", 0))
 
 
+def units(r):
+    """(quantity as a plain decimal string, its unit) of a cost line; (None, None) when the line has no number of units.
+
+    Blocks divides the amount by them to get the billed rate, so a line without them only makes no rate.
+    """
+    try:
+        quantity = format(Decimal(str(r["quantity"])).normalize(), "f")
+    except (KeyError, InvalidOperation):
+        return None, None
+    return quantity, r.get("quantity_unit")
+
+
 def cost_row(bucket, r):
     require_usd(r.get("amount"))
     model, token_type = line_item_parts(r)
+    quantity, quantity_unit = units(r)
     return {"day": day_of(bucket), "model": model, "token_type": token_type, "workspace_id": r.get("project_id"),
             "api_key_id": None, "service_tier": None, "context_window": None, "cost_type": "usage",
-            "amount_cents": amount_cents(r), "list_amount_cents": None}
+            "amount_cents": amount_cents(r), "list_amount_cents": None, "quantity": quantity, "quantity_unit": quantity_unit}
 
 
 def act_read_cost(ctx, client, secret, p):

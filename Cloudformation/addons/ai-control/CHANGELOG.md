@@ -4,6 +4,11 @@
 > Customer-facing changes to the optional Blocks AI Control add-on stack. It is versioned and released
 > separately from Step 1 and Step 2; their changelog does not list these changes.
 
+## v0.2.14 (2026-12-14)
+
+### Changed
+- When Blocks reads daily OpenAI cost through the provider Lambda `BlocksAIControlProvider-OpenAI`, each cost line now also carries its number of units and their unit (for example tokens or characters), as OpenAI reports them, so Blocks can work out the rate you were billed. A line that OpenAI reports without a number of units carries none. No permissions change, and nothing in your OpenAI organization is changed.
+
 ## v0.2.13 (2026-11-06)
 
 ### Fixed
